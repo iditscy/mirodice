@@ -8,7 +8,7 @@
   <script>
     // Runs in the background when the board opens. Clicking the app icon opens the dice panel.
     miro.board.ui.on('icon:click', async () => {
-      await miro.board.ui.openPanel({ url: 'panel.html' });
+      await miro.board.ui.openPanel({ url: 'panel.html?v=4' });
     });
   </script>
 </body>
