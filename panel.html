@@ -3,38 +3,104 @@
 <head>
   <meta charset="utf-8">
   <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
-    body { font-family: system-ui, sans-serif; margin: 12px; color: #222; }
-    h3 { margin: 4px 0 10px; }
-    .dice { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    .dice button { padding: 10px 0; font-size: 15px; font-weight: 600; border: 2px solid #ccc; border-radius: 8px; background: #fff; cursor: pointer; }
-    .dice button.on { border-color: #5b3df5; background: #efeaff; }
-    .row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
-    .row input[type=number] { width: 56px; padding: 4px; font-size: 14px; }
-    .big { width: 100%; padding: 12px; font-size: 16px; font-weight: 700; color: #fff; background: #5b3df5; border: 0; border-radius: 8px; cursor: pointer; margin-top: 4px; }
-    .alt { width: 100%; padding: 9px; font-size: 14px; border: 2px solid #5b3df5; color: #5b3df5; background: #fff; border-radius: 8px; cursor: pointer; margin-top: 8px; }
-    .small { font-size: 12px; color: #666; }
-    #log { margin-top: 12px; font-size: 13px; max-height: 260px; overflow-y: auto; }
-    #log div { padding: 4px 0; border-bottom: 1px solid #eee; }
+    :root {
+      --bg: #15121c; --card: #211c2c; --card2: #2a2438; --line: #3a3250;
+      --text: #f1ecff; --muted: #9a90b5; --accent: #9b7bff; --accent2: #6d4cff;
+      --gold: #ffc94d; --red: #ff5d6c;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; }
+    body { padding: 16px 14px 24px; }
+
+    .title { font-family: Cinzel, serif; font-size: 20px; letter-spacing: 1px; margin: 0 0 14px; display: flex; align-items: center; gap: 8px; }
+    .title svg { width: 22px; height: 22px; }
+
+    /* Result display */
+    .result { background: radial-gradient(circle at 50% 30%, #2f2645, var(--card)); border: 1px solid var(--line); border-radius: 16px; padding: 14px; text-align: center; margin-bottom: 14px; min-height: 112px; }
+    .result .num { font-family: Cinzel, serif; font-size: 52px; line-height: 1; transition: transform .15s; }
+    .result .num.pop { transform: scale(1.18); }
+    .result .num.crit { color: var(--gold); text-shadow: 0 0 18px rgba(255,201,77,.6); }
+    .result .num.fail { color: var(--red); text-shadow: 0 0 18px rgba(255,93,108,.5); }
+    .result .sub { color: var(--muted); font-size: 13px; margin-top: 6px; min-height: 16px; }
+    .result .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 2px 8px; border-radius: 99px; margin-top: 6px; }
+    .tag.crit { background: rgba(255,201,77,.15); color: var(--gold); }
+    .tag.fail { background: rgba(255,93,108,.15); color: var(--red); }
+
+    /* Dice grid */
+    .dice { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .die { background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 8px 0 6px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; font: 600 12px Inter, sans-serif; transition: all .12s; }
+    .die svg { width: 30px; height: 30px; }
+    .die:hover { border-color: var(--accent); }
+    .die.on { border-color: var(--accent); background: var(--card2); box-shadow: 0 0 0 3px rgba(155,123,255,.25); }
+
+    /* Steppers */
+    .steppers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+    .stepper { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px; }
+    .stepper .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+    .stepper .ctl { display: flex; align-items: center; justify-content: space-between; }
+    .stepper button { width: 28px; height: 28px; border-radius: 8px; border: 0; background: var(--card2); color: var(--text); font-size: 16px; cursor: pointer; }
+    .stepper button:hover { background: var(--line); }
+    .stepper .val { font-weight: 700; font-size: 16px; }
+
+    .roll { width: 100%; padding: 14px; border: 0; border-radius: 12px; cursor: pointer; font: 700 16px Cinzel, serif; letter-spacing: 1px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: 0 6px 18px rgba(109,76,255,.35); transition: transform .1s; }
+    .roll:active { transform: scale(.98); }
+    .reroll { width: 100%; margin-top: 8px; padding: 10px; border-radius: 12px; cursor: pointer; font: 600 13px Inter, sans-serif; color: var(--accent); background: transparent; border: 1.5px solid var(--line); }
+    .reroll:hover { border-color: var(--accent); }
+
+    .toggle { display: flex; align-items: center; justify-content: space-between; margin: 12px 2px; font-size: 13px; color: var(--muted); cursor: pointer; }
+    .switch { width: 36px; height: 20px; border-radius: 99px; background: var(--line); position: relative; transition: background .15s; flex-shrink: 0; }
+    .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
+    #auto { display: none; }
+    #auto:checked + .switch { background: var(--accent); }
+    #auto:checked + .switch::after { left: 19px; }
+
+    .loghead { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin: 16px 2px 6px; }
+    #log { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+    .entry { display: flex; justify-content: space-between; align-items: center; background: var(--card); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+    .entry .who { color: var(--muted); font-size: 11px; }
+    .entry .tot { font-family: Cinzel, serif; font-weight: 700; font-size: 18px; }
+    .entry .tot.crit { color: var(--gold); }
+    .entry .tot.fail { color: var(--red); }
+    .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 10px; }
   </style>
 </head>
 <body>
-  <h3>🎲 Dice</h3>
+  <div class="title">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#9b7bff" stroke-width="1.8" stroke-linejoin="round"><polygon points="12,2 21,7 21,17 12,22 3,17 3,7"/><polygon points="12,6 17,15 7,15"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="21" y1="17" x2="17" y2="15"/><line x1="3" y1="17" x2="7" y2="15"/></svg>
+    Dice Tray
+  </div>
+
+  <div class="result">
+    <div class="num" id="num">–</div>
+    <div class="sub" id="sub">Pick a die and roll</div>
+    <div id="tag"></div>
+  </div>
+
   <div class="dice" id="dice"></div>
 
-  <div class="row">
-    <label>How many <input type="number" id="count" min="1" max="20" value="1"></label>
-    <label>+/- <input type="number" id="mod" value="0"></label>
+  <div class="steppers">
+    <div class="stepper">
+      <div class="lbl">Dice</div>
+      <div class="ctl"><button data-t="count" data-d="-1">−</button><span class="val" id="countVal">1</span><button data-t="count" data-d="1">+</button></div>
+    </div>
+    <div class="stepper">
+      <div class="lbl">Modifier</div>
+      <div class="ctl"><button data-t="mod" data-d="-1">−</button><span class="val" id="modVal">+0</span><button data-t="mod" data-d="1">+</button></div>
+    </div>
   </div>
 
-  <button class="big" id="roll">Roll d20</button>
-  <button class="alt" id="reroll">Reroll selected dice</button>
+  <button class="roll" id="roll">Roll 1d20</button>
+  <button class="reroll" id="reroll">↻ Reroll selected dice</button>
 
-  <div class="row small">
-    <label><input type="checkbox" id="auto"> Reroll a die when I click it</label>
-  </div>
+  <label class="toggle">Reroll a die when I click it
+    <input type="checkbox" id="auto"><span class="switch"></span>
+  </label>
 
-  <div id="log"></div>
+  <div class="loghead">Recent rolls</div>
+  <div id="log"><div class="empty">No rolls yet</div></div>
 
   <script src="app.js"></script>
 </body>
