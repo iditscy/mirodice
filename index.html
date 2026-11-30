@@ -5,11 +5,92 @@
   <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
 </head>
 <body>
-  <script>
-    // Runs in the background when the board opens. Clicking the app icon opens the dice panel.
+  <script type="module">
+    // Runs in the background whenever the board is open.
+    import { findTargets, reroll, rand } from './board.js?v=5';
+
+    // Clicking the app icon opens the dice panel
     miro.board.ui.on('icon:click', async () => {
-      await miro.board.ui.openPanel({ url: 'panel.html?v=4' });
+      await miro.board.ui.openPanel({ url: 'panel.html?v=5' });
     });
+
+    // Right-click a die → "Reroll"
+    let busy = false;
+    await miro.board.ui.on('custom:dice-reroll', async (ev) => {
+      if (busy) return;
+      busy = true;
+      try {
+        const items = Array.isArray(ev) ? ev : (ev && ev.items) || [];
+        const list = await findTargets(items);
+        if (!list.length) { miro.board.notifications.showInfo('That isn’t one of the dice'); return; }
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        await reroll(list, async (sides) => { await sleep(500); return sides.map(rand); }, { spinWhile: false });
+      } catch (e) {
+        console.error(e);
+      } finally {
+        busy = false;
+      }
+    });
+
+    // Shake to roll: select dice, wiggle them back and forth quickly
+    const hist = [];
+    let cooldown = 0;
+    miro.board.ui.on('experimental:items:update', async (ev) => {
+      if (busy || Date.now() < cooldown) return;
+      const its = ((ev && ev.items) || []).filter((i) => i.type === 'image' || i.type === 'shape');
+      if (!its.length) return;
+      const now = Date.now();
+      const x = its.reduce((a, i) => a + i.x, 0) / its.length;
+      const y = its.reduce((a, i) => a + i.y, 0) / its.length;
+      hist.push({ t: now, x, y });
+      while (hist.length && now - hist[0].t > 1500) hist.shift();
+      if (hist.length < 4) return;
+
+      // Count direction changes on each axis
+      const turns = (key) => {
+        let n = 0, dir = 0, path = 0;
+        for (let k = 1; k < hist.length; k++) {
+          const d = hist[k][key] - hist[k - 1][key];
+          path += Math.abs(d);
+          if (Math.abs(d) < 4) continue;
+          const s = Math.sign(d);
+          if (dir && s !== dir) n++;
+          dir = s;
+        }
+        return { n, path };
+      };
+      const tx = turns('x'), ty = turns('y');
+      const shake = (tx.n >= 3 && tx.path > 120) || (ty.n >= 3 && ty.path > 120);
+      if (!shake) return;
+
+      hist.length = 0;
+      cooldown = now + 2000;
+      busy = true;
+      try {
+        const sel = await miro.board.getSelection();
+        const list = await findTargets(sel.length ? sel : its);
+        if (!list.length) return;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        await reroll(list, async (sides) => { await sleep(400); return sides.map(rand); }, { spinWhile: false });
+      } catch (e) {
+        console.error(e);
+      } finally {
+        busy = false;
+        cooldown = Date.now() + 1000;
+      }
+    });
+
+    const action = (icon) => ({
+      event: 'dice-reroll',
+      ui: { label: { en: 'Reroll 🎲' }, icon, description: 'Roll this die again' },
+      scope: 'local',
+      predicate: { $or: [{ type: 'image' }, { type: 'text' }, { type: 'shape' }] },
+      contexts: { item: {} },
+    });
+    for (const icon of ['arrows-clockwise', 'refresh', 'arrow-clockwise', 'chat-two']) {
+      try { await miro.board.experimental.action.register(action(icon)); break; }
+      catch (e) { console.warn('custom action icon failed:', icon, e); }
+    }
   </script>
 </body>
 </html>
