@@ -1,37 +1,12 @@
-// Free Miro dice roller — panel logic
+// Free Miro dice roller — 3D tray in the panel, illustrated dice on the board
+import DiceBox from './dice-box/dice-box.es.min.js';
+import { diePng, PALETTE } from './dice-art.js';
 
-// Board look per die: Miro shape, border colour
-const DICE = {
-  4:   { shape: 'triangle',        border: '#ff7a8a' },
-  6:   { shape: 'round_rectangle', border: '#ffb84d' },
-  8:   { shape: 'rhombus',         border: '#4fd18b' },
-  10:  { shape: 'pentagon',        border: '#4fb3ff' },
-  12:  { shape: 'octagon',         border: '#c77dff' },
-  20:  { shape: 'hexagon',         border: '#9b7bff' },
-  100: { shape: 'circle',          border: '#ff8fd1' },
-};
-
-// Panel icons (simple outlines)
-const ICONS = {
-  4:   '<polygon points="12,3 21,20 3,20"/>',
-  6:   '<rect x="4" y="4" width="16" height="16" rx="3"/>',
-  8:   '<polygon points="12,2 21,12 12,22 3,12"/><line x1="3" y1="12" x2="21" y2="12"/>',
-  10:  '<polygon points="12,2 21,10 12,22 3,10"/><polyline points="3,10 12,14 21,10"/><line x1="12" y1="14" x2="12" y2="22"/>',
-  12:  '<polygon points="12,2 21,8.5 17.5,20 6.5,20 3,8.5"/><polygon points="12,7 16.5,10.5 14.8,16 9.2,16 7.5,10.5"/>',
-  20:  '<polygon points="12,2 21,7 21,17 12,22 3,17 3,7"/><polygon points="12,6 17,15 7,15"/>',
-  100: '<circle cx="12" cy="12" r="9"/><text x="12" y="15.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">%</text>',
-};
-
-const BOARD = {
-  fill: '#1e1a29',
-  text: '#ffffff',
-  critFill: '#ffc94d', critText: '#2a1d00',
-  failFill: '#ff5d6c', failText: '#2a0006',
-};
-
+const SIDES = [4, 6, 8, 10, 12, 20, 100];
 let sides = 20, count = 1, mod = 0, busy = false;
+let box = null;
 
-// Fair random number 1..n
+// ---------- Helpers ----------
 function rand(n) {
   const buf = new Uint32Array(1);
   const limit = Math.floor(0x100000000 / n) * n;
@@ -41,141 +16,237 @@ function rand(n) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const modStr = (m) => (m > 0 ? `+${m}` : m < 0 ? `${m}` : '');
 const label = (s) => `${s.count}d${s.sides}${modStr(s.mod)}`;
-
-// Crit only counts on a single d20
-function critType(spec, rolls) {
-  if (spec.sides !== 20 || spec.count !== 1) return '';
-  if (rolls[0] === 20) return 'crit';
-  if (rolls[0] === 1) return 'fail';
-  return '';
-}
-
-function boardHtml(spec, rolls, who) {
-  const total = rolls.reduce((a, b) => a + b, 0) + spec.mod;
-  let html = `<p><strong>${total}</strong></p>`;
-  const detail = rolls.length > 1 || spec.mod ? `${rolls.join('+')}${modStr(spec.mod)}` : '';
-  html += `<p>${label(spec)}${detail ? ' · ' + detail : ''}</p>`;
-  if (who) html += `<p>${who}</p>`;
-  return { html, total };
-}
+const variantOf = (s, v) => (s === 20 && v === 20 ? 'crit' : s === 20 && v === 1 ? 'fail' : '');
+const newRollId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 async function whoAmI() {
   try { return ((await miro.board.getUserInfo()).name || '').split(' ')[0]; } catch { return ''; }
 }
 
-function applyStyle(item, kind) {
-  item.style.fillColor = kind === 'crit' ? BOARD.critFill : kind === 'fail' ? BOARD.failFill : BOARD.fill;
-  item.style.color = kind === 'crit' ? BOARD.critText : kind === 'fail' ? BOARD.failText : BOARD.text;
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 }
 
-async function animate(item, spec, who) {
-  applyStyle(item, '');
-  for (let i = 0; i < 5; i++) {
-    const fake = Array.from({ length: spec.count }, () => rand(spec.sides));
-    item.content = boardHtml(spec, fake, '').html;
-    await item.sync();
-    showPanel(fake.reduce((a, b) => a + b, 0) + spec.mod, '…', '', false);
-    await sleep(110);
+// ---------- 3D tray ----------
+async function initTray() {
+  try {
+    const b = new DiceBox({
+      container: '#tray',
+      assetPath: 'assets/',
+      origin: new URL('./', location.href).href,
+      scale: 8,
+      themeColor: PALETTE[20],
+      offscreen: true,
+    });
+    await withTimeout(b.init(), 20000);
+    box = b;
+  } catch (e) {
+    console.warn('3D dice unavailable, using plain random', e);
+    box = null;
   }
-  const rolls = Array.from({ length: spec.count }, () => rand(spec.sides));
-  const r = boardHtml(spec, rolls, who);
-  const kind = critType(spec, rolls);
-  applyStyle(item, kind);
-  item.content = r.html;
-  await item.sync();
-  return { rolls, total: r.total, kind };
 }
 
-// ---------- Panel UI ----------
-function showPanel(total, sub, kind, pop) {
+// Roll a list of dice (e.g. [20, 20, 6]); returns values in the same order
+async function getValues(list) {
+  document.getElementById('hint').style.display = 'none';
+  if (box) {
+    try {
+      const notation = list.map((s) => ({ qty: 1, sides: s, themeColor: PALETTE[s] }));
+      const res = await withTimeout(box.roll(notation), 12000);
+      const sorted = [...res].sort((a, b) => a.groupId - b.groupId || a.rollId - b.rollId);
+      return list.map((s, i) => {
+        let v = sorted[i] && sorted[i].value;
+        if (s === 100 && v === 0) v = 100;
+        return Number.isInteger(v) && v >= 1 && v <= s ? v : rand(s);
+      });
+    } catch (e) {
+      console.warn('3D roll failed, using plain random', e);
+    }
+  }
+  return list.map(rand);
+}
+
+// ---------- Board items ----------
+async function makeDie(s, value, x, y, w, rotation) {
+  try {
+    const url = await diePng(s, value, variantOf(s, value));
+    return await miro.board.createImage({ url, x, y, width: w, rotation });
+  } catch (e) {
+    // Fallback if Miro rejects the image
+    console.warn('image failed, using shape', e);
+    return await miro.board.createShape({
+      shape: 'circle', x, y, width: w, height: w,
+      content: value == null ? '' : `<p><strong>${value}</strong></p>`,
+      style: { fillColor: PALETTE[s], color: '#ffffff', fontSize: Math.round(w / 3), textAlign: 'center', textAlignVertical: 'middle', borderColor: '#1a1a1a', borderWidth: 4 },
+    });
+  }
+}
+
+// Spin the dice on the board until `isDone()` is true
+async function tumble(items, isDone) {
+  let f = 0;
+  while (!isDone() && f < 80) {
+    for (const it of items) it.rotation = ((it.rotation || 0) + 35 + Math.random() * 60) % 360;
+    try { await Promise.all(items.map((it) => it.sync())); } catch {}
+    await sleep(100);
+    f++;
+  }
+}
+
+async function makeLabel(text, x, y, w, fontSize, meta) {
+  const base = {
+    content: text, x, y, width: w,
+    style: { color: '#ffffff', fillColor: '#1e1a29', fillOpacity: 0.92, fontSize, textAlign: 'center', fontFamily: 'titan_one' },
+  };
+  let t;
+  try { t = await miro.board.createText(base); }
+  catch { delete base.style.fontFamily; t = await miro.board.createText(base); }
+  await t.setMetadata('dicelabel', meta);
+  return t;
+}
+
+const labelHtml = (meta, values, who) => {
+  const total = values.reduce((a, b) => a + b, 0) + meta.mod;
+  const detail = values.length > 1 || meta.mod ? ` (${values.join('+')}${modStr(meta.mod)})` : '';
+  return { html: `<p><strong>${total}</strong> · ${label(meta)}${detail}${who ? ' · ' + who : ''}</p>`, total };
+};
+
+// ---------- Panel display ----------
+function showResult(total, sub, kind) {
   const num = document.getElementById('num');
   num.textContent = total;
-  num.className = 'num' + (kind ? ' ' + kind : '') + (pop ? ' pop' : '');
-  if (pop) setTimeout(() => num.classList.remove('pop'), 160);
+  num.className = 'num pop' + (kind ? ' ' + kind : '');
+  setTimeout(() => num.classList.remove('pop'), 170);
   document.getElementById('sub').textContent = sub;
   document.getElementById('tag').innerHTML =
     kind === 'crit' ? '<span class="tag crit">NATURAL 20</span>' :
     kind === 'fail' ? '<span class="tag fail">NATURAL 1</span>' : '';
 }
 
-function log(spec, res, who) {
-  const box = document.getElementById('log');
-  box.querySelector('.empty')?.remove();
-  const el = document.createElement('div');
-  el.className = 'entry';
-  const detail = res.rolls.length > 1 || spec.mod ? ` · ${res.rolls.join('+')}${modStr(spec.mod)}` : '';
-  el.innerHTML = `<div><div>${label(spec)}${detail}</div><div class="who">${who || ''}</div></div>` +
-    `<div class="tot ${res.kind}">${res.total}</div>`;
-  box.prepend(el);
-  while (box.children.length > 30) box.lastChild.remove();
+function log(text, total, kind, who) {
+  const el = document.getElementById('log');
+  el.querySelector('.empty')?.remove();
+  const row = document.createElement('div');
+  row.className = 'entry';
+  row.innerHTML = `<div><div>${text}</div><div class="who">${who || ''}</div></div><div class="tot ${kind}">${total}</div>`;
+  el.prepend(row);
+  while (el.children.length > 30) el.lastChild.remove();
 }
 
-function done(spec, res, who) {
-  const detail = res.rolls.length > 1 || spec.mod ? `${res.rolls.join(' + ')}${spec.mod ? ' ' + modStr(spec.mod) : ''}` : label(spec);
-  showPanel(res.total, detail, res.kind, true);
-  log(spec, res, who);
-}
-
-function updateRollBtn() {
-  document.getElementById('roll').textContent = `Roll ${count}d${sides}${modStr(mod)}`;
-  document.getElementById('countVal').textContent = count;
-  document.getElementById('modVal').textContent = mod >= 0 ? `+${mod}` : `${mod}`;
+function report(spec, values, who) {
+  const total = values.reduce((a, b) => a + b, 0) + spec.mod;
+  const kind = spec.count === 1 ? variantOf(spec.sides, values[0]) : '';
+  const detail = values.length > 1 || spec.mod ? `${values.join(' + ')}${spec.mod ? ' ' + modStr(spec.mod) : ''}` : '';
+  showResult(total, `${label(spec)}${detail ? ' · ' + detail : ''}`, kind);
+  log(`${label(spec)}${detail ? ' · ' + detail : ''}`, total, kind, who);
 }
 
 // ---------- Actions ----------
 async function rollNew() {
   if (busy) return;
   busy = true;
+  document.getElementById('roll').disabled = true;
   try {
     const spec = { sides, count, mod };
     const who = await whoAmI();
     const vp = await miro.board.viewport.get();
-    const size = Math.min(260, Math.max(160, vp.width / 8));
-    const base = {
-      shape: DICE[sides].shape,
-      content: '<p><strong>…</strong></p>',
-      x: vp.x + vp.width / 2 + (Math.random() - 0.5) * size,
-      y: vp.y + vp.height / 2 + (Math.random() - 0.5) * size,
-      width: size,
-      height: size,
-      style: {
-        fillColor: BOARD.fill,
-        borderColor: DICE[sides].border,
-        borderWidth: 8,
-        fontSize: Math.round(size / 6),
-        textAlign: 'center',
-        textAlignVertical: 'middle',
-        color: BOARD.text,
-        fontFamily: 'titan_one',
-      },
-    };
-    let item;
-    try { item = await miro.board.createShape(base); }
-    catch { delete base.style.fontFamily; item = await miro.board.createShape(base); }
-    await item.setMetadata('dice', spec);
-    const res = await animate(item, spec, who);
-    done(spec, res, who);
+    const w = Math.min(220, Math.max(110, vp.width / 10));
+    const cols = Math.min(count, 5), rows = Math.ceil(count / 5), gap = w * 1.15;
+    const cx = vp.x + vp.width / 2, cy = vp.y + vp.height / 2;
+    const pos = Array.from({ length: count }, (_, i) => ({
+      x: cx + ((i % 5) - (Math.min(count - Math.floor(i / 5) * 5, 5) - 1) / 2) * gap,
+      y: cy + (Math.floor(i / 5) - (rows - 1) / 2) * gap,
+    }));
+
+    // Blank dice tumble on the board while the 3D dice roll in the panel
+    const temps = await Promise.all(pos.map((p) => makeDie(sides, null, p.x, p.y, w, Math.random() * 360)));
+    let done = false;
+    const spin = tumble(temps, () => done);
+    const values = await getValues(Array(count).fill(sides));
+    done = true;
+    await spin;
+
+    const rollId = newRollId();
+    for (let i = 0; i < count; i++) {
+      const d = await makeDie(sides, values[i], pos[i].x, pos[i].y, w, Math.random() * 20 - 10);
+      await d.setMetadata('dice', { sides, value: values[i], rollId });
+      await miro.board.remove(temps[i]);
+    }
+    if (count > 1 || mod) {
+      const meta = { rollId, sides, count, mod, who };
+      const { html } = labelHtml(meta, values, who);
+      await makeLabel(html, cx, cy + (rows / 2) * gap + w * 0.1, Math.max(w * 2.2, 260), Math.round(Math.max(18, w / 5)), meta);
+    }
+    report(spec, values, who);
   } catch (e) {
     console.error(e);
     miro.board.notifications.showError('Roll failed — try again');
   } finally {
     busy = false;
+    document.getElementById('roll').disabled = false;
   }
 }
 
-async function rerollItems(items) {
-  const who = await whoAmI();
-  let any = false;
-  for (const item of items) {
-    if (item.type !== 'shape') continue;
-    let spec;
-    try { spec = await item.getMetadata('dice'); } catch { spec = null; }
-    if (!spec || !spec.sides) continue;
-    any = true;
-    const res = await animate(item, spec, who);
-    done(spec, res, who);
+// Find every die on the board from a given roll
+async function diceOfRoll(rollId) {
+  const imgs = await miro.board.get({ type: ['image', 'shape'] });
+  const out = [];
+  for (const it of imgs) {
+    try { const m = await it.getMetadata('dice'); if (m && m.rollId === rollId) out.push({ it, m }); } catch {}
   }
-  return any;
+  return out;
+}
+
+async function rerollItems(items) {
+  // Work out which dice to reroll (clicking a label rerolls its whole roll)
+  const targets = new Map();
+  for (const it of items) {
+    let m = null;
+    try { m = await it.getMetadata('dice'); } catch {}
+    if (m && m.sides) { targets.set(it.id, { it, m }); continue; }
+    let lm = null;
+    try { lm = await it.getMetadata('dicelabel'); } catch {}
+    if (lm && lm.rollId) for (const d of await diceOfRoll(lm.rollId)) targets.set(d.it.id, d);
+  }
+  const list = [...targets.values()];
+  if (!list.length) return false;
+
+  let done = false;
+  const spin = tumble(list.map((d) => d.it), () => done);
+  const values = await getValues(list.map((d) => d.m.sides));
+  done = true;
+  await spin;
+
+  const who = await whoAmI();
+  const rollIds = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const { it, m } = list[i];
+    const d = await makeDie(m.sides, values[i], it.x, it.y, it.width, Math.random() * 20 - 10);
+    await d.setMetadata('dice', { ...m, value: values[i] });
+    await miro.board.remove(it);
+    rollIds.add(m.rollId);
+  }
+
+  // Update totals on any labels
+  const texts = await miro.board.get({ type: 'text' });
+  for (const t of texts) {
+    let lm = null;
+    try { lm = await t.getMetadata('dicelabel'); } catch {}
+    if (!lm || !rollIds.has(lm.rollId)) continue;
+    const vals = (await diceOfRoll(lm.rollId)).map((d) => d.m.value);
+    t.content = labelHtml(lm, vals, who).html;
+    await t.sync();
+  }
+
+  // Panel summary
+  const s0 = list[0].m.sides;
+  if (list.length === 1) report({ sides: s0, count: 1, mod: 0 }, values, who);
+  else {
+    const total = values.reduce((a, b) => a + b, 0);
+    showResult(total, `Rerolled ${list.length} dice · ${values.join(', ')}`, '');
+    log(`Reroll · ${values.join(', ')}`, total, '', who);
+  }
+  return true;
 }
 
 async function rerollSelected() {
@@ -192,20 +263,26 @@ async function rerollSelected() {
 }
 
 // ---------- Build UI ----------
+function updateRollBtn() {
+  document.getElementById('roll').textContent = `Roll ${count}d${sides}${modStr(mod)}`;
+  document.getElementById('countVal').textContent = count;
+  document.getElementById('modVal').textContent = mod >= 0 ? `+${mod}` : `${mod}`;
+}
+
 const wrap = document.getElementById('dice');
-Object.keys(DICE).forEach((s) => {
+for (const s of SIDES) {
   const b = document.createElement('button');
-  b.className = 'die' + (+s === sides ? ' on' : '');
-  b.style.color = DICE[s].border;
-  b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${ICONS[s]}</svg><span style="color:#f1ecff">d${s}</span>`;
+  b.className = 'die' + (s === sides ? ' on' : '');
+  b.innerHTML = `<img alt=""><span>d${s}</span>`;
+  diePng(s, s === 6 ? 6 : s, '').then((u) => (b.querySelector('img').src = u)).catch(() => {});
   b.onclick = () => {
-    sides = +s;
+    sides = s;
     wrap.querySelectorAll('.die').forEach((x) => x.classList.remove('on'));
     b.classList.add('on');
     updateRollBtn();
   };
   wrap.appendChild(b);
-});
+}
 
 document.querySelectorAll('.stepper button').forEach((b) => {
   b.onclick = () => {
@@ -219,11 +296,12 @@ document.querySelectorAll('.stepper button').forEach((b) => {
 document.getElementById('roll').onclick = rollNew;
 document.getElementById('reroll').onclick = rerollSelected;
 updateRollBtn();
+initTray();
 
 // Optional: reroll a die just by clicking it (only while this panel is open)
 miro.board.ui.on('selection:update', async (event) => {
   if (!document.getElementById('auto').checked || busy) return;
   if (event.items.length !== 1) return;
   busy = true;
-  try { await rerollItems(event.items); } finally { busy = false; }
+  try { await rerollItems(event.items); } catch (e) { console.error(e); } finally { busy = false; }
 });
