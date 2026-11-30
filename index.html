@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+</head>
+<body>
+  <script>
+    // Runs in the background when the board opens. Clicking the app icon opens the dice panel.
+    miro.board.ui.on('icon:click', async () => {
+      await miro.board.ui.openPanel({ url: 'panel.html' });
+    });
+  </script>
+</body>
+</html>
