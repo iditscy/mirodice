@@ -30,16 +30,15 @@ function withTimeout(p, ms) {
 // ---------- 3D tray ----------
 async function initTray() {
   try {
-    const b = new DiceBox({
+    box = new DiceBox({
       container: '#tray',
       assetPath: 'assets/',
       origin: new URL('./', location.href).href,
-      scale: 8,
+      scale: 6,
       themeColor: PALETTE[20],
       offscreen: true,
     });
-    await withTimeout(b.init(), 20000);
-    box = b;
+    await withTimeout(box.init(), 15000);
   } catch (e) {
     console.warn('3D dice unavailable, using plain random', e);
     box = null;
